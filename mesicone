@@ -1,0 +1,350 @@
+name: Fabriquer Mes Icones
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Creer les fichiers
+        run: |
+          cat > settings.gradle <<'FIN'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "MesIcones"
+          include ':app'
+          FIN
+          mkdir -p app
+          cat > app/build.gradle <<'FIN'
+          plugins { id 'com.android.application' version '8.7.3' }
+          android {
+              namespace 'com.lettres.icones'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.lettres.icones'
+                  minSdk 26
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+          }
+          FIN
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml <<'FIN'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <queries>
+              <intent>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+              </intent>
+            </queries>
+            <application android:label="Mes Icones" android:theme="@android:style/Theme.Material.Light">
+              <activity android:name=".Accueil" android:exported="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          FIN
+          mkdir -p app/src/main/java/com/lettres/icones
+          cat > app/src/main/java/com/lettres/icones/Accueil.java <<'FIN'
+          package com.lettres.icones;
+
+          import android.app.Activity;
+          import android.app.AlertDialog;
+          import android.content.Intent;
+          import android.content.pm.PackageManager;
+          import android.content.pm.ResolveInfo;
+          import android.content.pm.ShortcutInfo;
+          import android.content.pm.ShortcutManager;
+          import android.graphics.Bitmap;
+          import android.graphics.BitmapFactory;
+          import android.graphics.Canvas;
+          import android.graphics.Paint;
+          import android.graphics.Path;
+          import android.graphics.RectF;
+          import android.graphics.drawable.Icon;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.text.Editable;
+          import android.text.TextWatcher;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.widget.Button;
+          import android.widget.EditText;
+          import android.widget.HorizontalScrollView;
+          import android.widget.ImageView;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
+          import android.widget.Toast;
+          import java.io.InputStream;
+          import java.util.Collections;
+          import java.util.List;
+
+          public class Accueil extends Activity {
+              private static final int[] COULEURS = {0xFF5B4BE0, 0xFF000000, 0xFFFFFFFF, 0xFFE53935, 0xFFEC407A, 0xFFFB8C00, 0xFFFDD835, 0xFF43A047, 0xFF00ACC1, 0xFF1E88E5, 0xFF8E24AA, 0xFFD4AF37};
+              private static final String[] FORMES = {"Arrondi", "Rond", "Carré"};
+              private int fond = COULEURS[0], encre = COULEURS[2], forme = 0, style = 3;
+              private Bitmap photo;
+              private ResolveInfo cible;
+              private ImageView apercu;
+              private Button choixApp;
+              private EditText symbole, nom;
+
+              @Override
+              protected void onCreate(Bundle etat) {
+                  super.onCreate(etat);
+                  LinearLayout page = new LinearLayout(this);
+                  page.setOrientation(LinearLayout.VERTICAL);
+                  page.setPadding(dp(16), dp(16), dp(16), dp(32));
+
+                  apercu = new ImageView(this);
+                  page.addView(apercu, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(120)));
+
+                  choixApp = bouton(page, "1. Choisir une application", v -> choisirApplication());
+                  symbole = champ(page, "Lettre ou émoji sur l'icône", "A");
+                  nom = champ(page, "Nom sous l'icône", "");
+                  final Button lettres = bouton(page, "Style des lettres : " + Styles.NOMS[style], null);
+                  lettres.setOnClickListener(v -> {
+                      style = (style + 1) % Styles.NOMS.length;
+                      lettres.setText("Style des lettres : " + Styles.NOMS[style]);
+                      actualiser();
+                  });
+                  final Button contour = bouton(page, "Forme : " + FORMES[forme], null);
+                  contour.setOnClickListener(v -> {
+                      forme = (forme + 1) % FORMES.length;
+                      contour.setText("Forme : " + FORMES[forme]);
+                      actualiser();
+                  });
+                  palette(page, "Couleur du fond", true);
+                  palette(page, "Couleur des lettres", false);
+                  bouton(page, "Utiliser une photo", v -> {
+                      Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                      i.setType("image/*");
+                      startActivityForResult(i, 1);
+                  });
+                  bouton(page, "Retirer la photo", v -> { photo = null; actualiser(); });
+                  bouton(page, "2. Ajouter à l'écran d'accueil", v -> ajouter());
+
+                  ScrollView defile = new ScrollView(this);
+                  defile.addView(page);
+                  setContentView(defile);
+                  actualiser();
+              }
+
+              private int dp(int v) {
+                  return (int) (v * getResources().getDisplayMetrics().density);
+              }
+
+              private Button bouton(LinearLayout page, String texte, View.OnClickListener action) {
+                  Button b = new Button(this);
+                  b.setText(texte);
+                  b.setAllCaps(false);
+                  b.setOnClickListener(action);
+                  page.addView(b);
+                  return b;
+              }
+
+              private EditText champ(LinearLayout page, String titre, String valeur) {
+                  TextView t = new TextView(this);
+                  t.setText(titre);
+                  page.addView(t);
+                  EditText e = new EditText(this);
+                  e.setText(valeur);
+                  e.setSingleLine(true);
+                  e.addTextChangedListener(new TextWatcher() {
+                      public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                      public void onTextChanged(CharSequence s, int a, int b, int c) {}
+                      public void afterTextChanged(Editable s) { actualiser(); }
+                  });
+                  page.addView(e);
+                  return e;
+              }
+
+              private void palette(LinearLayout page, String titre, final boolean pourFond) {
+                  TextView t = new TextView(this);
+                  t.setText(titre);
+                  page.addView(t);
+                  HorizontalScrollView defile = new HorizontalScrollView(this);
+                  LinearLayout ligne = new LinearLayout(this);
+                  for (final int couleur : COULEURS) {
+                      View carre = new View(this);
+                      carre.setBackgroundColor(couleur);
+                      carre.setOnClickListener(v -> {
+                          if (pourFond) { fond = couleur; photo = null; } else encre = couleur;
+                          actualiser();
+                      });
+                      LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(44), dp(44));
+                      p.setMargins(dp(4), dp(4), dp(4), dp(4));
+                      ligne.addView(carre, p);
+                  }
+                  defile.setBackgroundColor(0xFFBBBBBB);
+                  defile.addView(ligne);
+                  page.addView(defile);
+              }
+
+              private Bitmap dessiner() {
+                  int n = 192;
+                  Bitmap image = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888);
+                  Canvas c = new Canvas(image);
+                  Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  Path contour = new Path();
+                  RectF cadre = new RectF(0, 0, n, n);
+                  if (forme == 1) contour.addOval(cadre, Path.Direction.CW);
+                  else if (forme == 0) contour.addRoundRect(cadre, 48, 48, Path.Direction.CW);
+                  else contour.addRect(cadre, Path.Direction.CW);
+                  c.clipPath(contour);
+                  c.drawColor(fond);
+                  if (photo != null) {
+                      // recadrage carre au centre
+                      float echelle = Math.max((float) n / photo.getWidth(), (float) n / photo.getHeight());
+                      float l = photo.getWidth() * echelle, h = photo.getHeight() * echelle;
+                      c.drawBitmap(photo, null, new RectF((n - l) / 2, (n - h) / 2, (n + l) / 2, (n + h) / 2), p);
+                  }
+                  String texte = Styles.appliquer(style, symbole.getText().toString());
+                  if (!texte.isEmpty()) {
+                      p.setColor(encre);
+                      p.setTextAlign(Paint.Align.CENTER);
+                      p.setTextSize(110);
+                      float largeur = p.measureText(texte);
+                      if (largeur > 150) p.setTextSize(110 * 150 / largeur);
+                      c.drawText(texte, n / 2f, n / 2f - (p.ascent() + p.descent()) / 2, p);
+                  }
+                  return image;
+              }
+
+              private void actualiser() {
+                  if (apercu != null && symbole != null) apercu.setImageBitmap(dessiner());
+              }
+
+              private void choisirApplication() {
+                  final PackageManager pm = getPackageManager();
+                  Intent i = new Intent(Intent.ACTION_MAIN);
+                  i.addCategory(Intent.CATEGORY_LAUNCHER);
+                  final List<ResolveInfo> liste = pm.queryIntentActivities(i, 0);
+                  Collections.sort(liste, new ResolveInfo.DisplayNameComparator(pm));
+                  String[] noms = new String[liste.size()];
+                  for (int k = 0; k < noms.length; k++) noms[k] = liste.get(k).loadLabel(pm).toString();
+                  new AlertDialog.Builder(this).setTitle("Applications").setItems(noms, (d, k) -> {
+                      cible = liste.get(k);
+                      String titre = cible.loadLabel(pm).toString();
+                      choixApp.setText("Application : " + titre);
+                      nom.setText(titre);
+                      if (!titre.isEmpty()) symbole.setText(titre.substring(0, titre.offsetByCodePoints(0, 1)));
+                  }).show();
+              }
+
+              @Override
+              protected void onActivityResult(int demande, int resultat, Intent donnees) {
+                  super.onActivityResult(demande, resultat, donnees);
+                  if (demande != 1 || resultat != RESULT_OK || donnees == null) return;
+                  Uri adresse = donnees.getData();
+                  try {
+                      BitmapFactory.Options o = new BitmapFactory.Options();
+                      o.inJustDecodeBounds = true;
+                      try (InputStream f = getContentResolver().openInputStream(adresse)) {
+                          BitmapFactory.decodeStream(f, null, o);
+                      }
+                      o.inSampleSize = Math.max(1, Math.min(o.outWidth, o.outHeight) / 384);
+                      o.inJustDecodeBounds = false;
+                      try (InputStream f = getContentResolver().openInputStream(adresse)) {
+                          photo = BitmapFactory.decodeStream(f, null, o);
+                      }
+                      symbole.setText("");
+                      actualiser();
+                  } catch (Exception e) {
+                      message("Impossible d'ouvrir cette photo");
+                  }
+              }
+
+              private void ajouter() {
+                  if (cible == null) { message("Choisissez d'abord une application"); return; }
+                  ShortcutManager gestion = getSystemService(ShortcutManager.class);
+                  if (!gestion.isRequestPinShortcutSupported()) { message("Votre écran d'accueil n'accepte pas les raccourcis"); return; }
+                  Intent lancer = new Intent(Intent.ACTION_MAIN);
+                  lancer.addCategory(Intent.CATEGORY_LAUNCHER);
+                  lancer.setClassName(cible.activityInfo.packageName, cible.activityInfo.name);
+                  lancer.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                  String titre = nom.getText().toString().trim();
+                  if (titre.isEmpty()) titre = cible.loadLabel(getPackageManager()).toString();
+                  ShortcutInfo raccourci = new ShortcutInfo.Builder(this, "ic" + System.currentTimeMillis())
+                          .setShortLabel(Styles.appliquer(style, titre))
+                          .setIcon(Icon.createWithBitmap(dessiner()))
+                          .setIntent(lancer)
+                          .build();
+                  gestion.requestPinShortcut(raccourci, null);
+              }
+
+              private void message(String texte) {
+                  Toast.makeText(this, texte, Toast.LENGTH_LONG).show();
+              }
+          }
+          FIN
+          mkdir -p app/src/main/java/com/lettres/icones
+          cat > app/src/main/java/com/lettres/icones/Styles.java <<'FIN'
+          package com.lettres.icones;
+
+          import java.text.Normalizer;
+
+          public class Styles {
+              public static final String[] NOMS = {"Normal", "Gras", "Italique", "\u00c9criture", "Gothique", "Double trait", "Cercles", "Barr\u00e9"};
+
+              public static String appliquer(int style, String texte) {
+                  if (style == 0) return texte;
+                  StringBuilder r = new StringBuilder();
+                  Normalizer.normalize(texte, Normalizer.Form.NFD).codePoints().forEach(c -> {
+                      r.appendCodePoint(convertir(style, c));
+                      if (style == 7 && !Character.isWhitespace(c) && Character.getType(c) != Character.NON_SPACING_MARK) r.append('\u0336');
+                  });
+                  return r.toString();
+              }
+
+              private static int convertir(int s, int c) {
+                  boolean maj = c >= 'A' && c <= 'Z', min = c >= 'a' && c <= 'z', num = c >= '0' && c <= '9';
+                  switch (s) {
+                      case 1: return plage(c, maj, min, num, 0x1D400, 0x1D41A, 0x1D7CE);
+                      case 2: return c == 'h' ? 0x210E : plage(c, maj, min, num, 0x1D434, 0x1D44E, 0);
+                      case 3: return plage(c, maj, min, num, 0x1D4D0, 0x1D4EA, 0);
+                      case 4: return plage(c, maj, min, num, 0x1D56C, 0x1D586, 0);
+                      case 5:
+                          if (c == 'C') return 0x2102;
+                          if (c == 'H') return 0x210D;
+                          if (c == 'N') return 0x2115;
+                          if (c == 'P') return 0x2119;
+                          if (c == 'Q') return 0x211A;
+                          if (c == 'R') return 0x211D;
+                          if (c == 'Z') return 0x2124;
+                          return plage(c, maj, min, num, 0x1D538, 0x1D552, 0x1D7D8);
+                      case 6:
+                          if (c == '0') return 0x24EA;
+                          if (num) return 0x2460 + c - '1';
+                          return plage(c, maj, min, false, 0x24B6, 0x24D0, 0);
+                      default: return c;
+                  }
+              }
+
+              private static int plage(int c, boolean maj, boolean min, boolean num, int a, int b, int z) {
+                  if (maj) return a + c - 'A';
+                  if (min) return b + c - 'a';
+                  if (num && z != 0) return z + c - '0';
+                  return c;
+              }
+          }
+          FIN
+      - name: Compiler
+        run: gradle :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mes-icones
+          path: app/build/outputs/apk/debug/app-debug.apk
+          
